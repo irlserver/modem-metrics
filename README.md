@@ -9,7 +9,7 @@ A small trait crate plus one or more provider crates. Consumers wire the provide
 | Crate | Role |
 | --- | --- |
 | `modem-metrics-core` | `ModemProvider` trait, `RfMetrics`, `ModemSnapshot`, `Registry` |
-| `modem-metrics-modemmanager` | Provider backed by ModemManager via `mmcli --output-json` |
+| `modem-metrics-modemmanager` | Provider backed by ModemManager over DBus (zbus) |
 | `modem-metrics-cli` | Small `modem-metrics-probe` binary that polls every provider and emits NDJSON |
 
 Each provider is a separate crate so consumers opt in only to the backends they actually need. Unknown or vendor-specific fields flow through `RfMetrics::extras` instead of being lost.

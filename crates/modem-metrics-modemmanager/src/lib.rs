@@ -1,15 +1,23 @@
-//! ModemManager provider, implemented by shelling out to `mmcli --output-json`.
+//! ModemManager provider.
 //!
-//! Shelling out instead of talking DBus directly keeps the dependency tree
-//! small (no zbus/zvariant pulled into downstream consumers) and matches what
-//! ops people already use at the terminal. `mmcli` is packaged alongside
-//! ModemManager itself on every distro that ships the daemon.
+//! Talks directly to ModemManager's DBus interface via zbus. No fork/exec
+//! per poll. The previous shell-out to `mmcli --output-json` worked but
+//! spawned a subprocess for every snapshot, which added up fast on
+//! devices bonding 4–6 modems.
 //!
-//! The provider lazily calls `mmcli -m <id> --signal-setup=<rate>` on first
-//! use so that `--signal-get` returns live RSRP/RSRQ/SINR instead of dashes.
+//! Bootstrap order per modem:
+//! 1. Enumerate via the ObjectManager on `/org/freedesktop/ModemManager1`.
+//! 2. Resolve `ModemProxy`, `Modem3gppProxy`, and `SignalProxy` for each
+//!    modem object.
+//! 3. Call `Signal.Setup(rate)` once per modem so the tech-specific
+//!    property dicts (`Lte`, `Nr5g`, ...) get refreshed server-side.
+//!
+//! After bootstrap, each snapshot is a handful of property reads over
+//! an already-open DBus connection — effectively free.
+
+mod proxies;
 
 use std::collections::HashSet;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -18,23 +26,35 @@ use modem_metrics_core::{
     AccessTech, Error, ModemId, ModemInfo, ModemProvider, ModemSnapshot, RegistrationState,
     Result, RfMetrics,
 };
-use tokio::process::Command;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
+use zbus::Connection;
+use zbus::zvariant::{ObjectPath, OwnedValue};
+
+use proxies::{ModemProxy, Modem3gppProxy, ObjectManagerProxy, SignalProxy};
 
 const PROVIDER: &str = "modemmanager";
+const MM_IFACE: &str = "org.freedesktop.ModemManager1.Modem";
 
+/// ModemManager provider (zbus). Cheap to clone — the inner connection
+/// and the "already set up Signal polling for this path" cache are both
+/// shared via `Arc`s.
+#[derive(Clone)]
 pub struct ModemManagerProvider {
-    bin: String,
-    signal_rate_sec: u32,
+    /// Lazily-initialised system-bus connection. Re-used across calls.
+    conn: Arc<OnceCell<Connection>>,
+    /// Set of DBus paths we've already called `Signal.Setup(rate)` on,
+    /// so the property dicts (`Lte`, `Nr5g`, ...) are populated when we
+    /// read them. Cached per provider instance.
     primed: Arc<Mutex<HashSet<String>>>,
+    signal_rate_sec: u32,
 }
 
 impl Default for ModemManagerProvider {
     fn default() -> Self {
         Self {
-            bin: "mmcli".into(),
+            conn: Arc::new(OnceCell::new()),
+            primed: Arc::new(Mutex::new(HashSet::new())),
             signal_rate_sec: 5,
-            primed: Arc::default(),
         }
     }
 }
@@ -44,56 +64,169 @@ impl ModemManagerProvider {
         Self::default()
     }
 
-    pub fn with_binary(mut self, bin: impl Into<String>) -> Self {
-        self.bin = bin.into();
-        self
-    }
-
+    /// Change the cadence at which ModemManager refreshes the per-tech
+    /// signal property dicts. Lower is more responsive but puts load on
+    /// the modem (AT/QMI poll); 5 s is a good default.
     pub fn with_signal_rate(mut self, seconds: u32) -> Self {
         self.signal_rate_sec = seconds.max(1);
         self
     }
 
-    async fn run_json(&self, args: &[&str]) -> Result<serde_json::Value> {
-        let out = Command::new(&self.bin)
-            .args(args)
-            .arg("--output-json")
-            .stdin(Stdio::null())
-            .output()
-            .await?;
-        if !out.status.success() {
-            return Err(Error::Command {
-                cmd: format!("{} {}", self.bin, args.join(" ")),
-                code: out.status.code().unwrap_or(-1),
-                stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            });
-        }
-        Ok(serde_json::from_slice(&out.stdout)?)
+    async fn connection(&self) -> Result<&Connection> {
+        self.conn
+            .get_or_try_init(|| async {
+                Connection::system()
+                    .await
+                    .map_err(|e| Error::Unavailable(PROVIDER, e.to_string()))
+            })
+            .await
     }
 
-    async fn prime_signal(&self, id: &str) {
+    async fn prime(&self, conn: &Connection, path: &str) {
         {
             let primed = self.primed.lock().await;
-            if primed.contains(id) {
+            if primed.contains(path) {
                 return;
             }
         }
-        let rate = self.signal_rate_sec.to_string();
-        let res = Command::new(&self.bin)
-            .args(["-m", id, "--signal-setup"])
-            .arg(&rate)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-        match res {
-            Ok(s) if s.success() => {
-                self.primed.lock().await.insert(id.to_string());
+        let owned_path = match ObjectPath::try_from(path) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::debug!(path, error = %e, "invalid modem object path");
+                return;
             }
-            Ok(s) => tracing::debug!(modem = id, code = ?s.code(), "mmcli --signal-setup non-zero"),
-            Err(e) => tracing::debug!(modem = id, error = %e, "mmcli --signal-setup failed"),
+        };
+        let builder = match SignalProxy::builder(conn).path(owned_path) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::debug!(path, error = %e, "Signal proxy path failed");
+                return;
+            }
+        };
+        match builder.build().await {
+            Ok(sig) => {
+                if let Err(e) = sig.setup(self.signal_rate_sec).await {
+                    tracing::debug!(path, error = %e, "Signal.Setup failed");
+                } else {
+                    self.primed.lock().await.insert(path.to_string());
+                }
+            }
+            Err(e) => tracing::debug!(path, error = %e, "Signal proxy build failed"),
         }
+    }
+
+    async fn fetch_info(&self, conn: &Connection, path: &str) -> Result<ModemInfo> {
+        let owned_path =
+            ObjectPath::try_from(path).map_err(|e| Error::Parse(format!("bad path: {e}")))?;
+        let modem = ModemProxy::builder(conn)
+            .path(owned_path.clone())
+            .map_err(map_zbus)?
+            .build()
+            .await
+            .map_err(map_zbus)?;
+        let three_gpp = Modem3gppProxy::builder(conn)
+            .path(owned_path)
+            .map_err(map_zbus)?
+            .build()
+            .await
+            .map_err(map_zbus)?;
+
+        let manufacturer = modem.manufacturer().await.ok().filter(|s| !s.is_empty());
+        let model = modem.model().await.ok().filter(|s| !s.is_empty());
+        // IMEI from 3GPP path preferred; fall back to Modem.EquipmentIdentifier.
+        let imei = match three_gpp.imei().await.ok() {
+            Some(s) if !s.is_empty() => Some(s),
+            _ => modem
+                .equipment_identifier()
+                .await
+                .ok()
+                .filter(|s| !s.is_empty()),
+        };
+        let interface = modem.primary_port().await.ok().filter(|s| !s.is_empty());
+
+        Ok(ModemInfo {
+            id: ModemId(path.to_string()),
+            provider: PROVIDER.to_string(),
+            manufacturer,
+            model,
+            imei,
+            iccid: None,
+            interface,
+        })
+    }
+
+    async fn fetch_metrics(&self, conn: &Connection, path: &str) -> Result<RfMetrics> {
+        let owned_path =
+            ObjectPath::try_from(path).map_err(|e| Error::Parse(format!("bad path: {e}")))?;
+        let modem = ModemProxy::builder(conn)
+            .path(owned_path.clone())
+            .map_err(map_zbus)?
+            .build()
+            .await
+            .map_err(map_zbus)?;
+        let three_gpp = Modem3gppProxy::builder(conn)
+            .path(owned_path.clone())
+            .map_err(map_zbus)?
+            .build()
+            .await
+            .map_err(map_zbus)?;
+        let signal = SignalProxy::builder(conn)
+            .path(owned_path)
+            .map_err(map_zbus)?
+            .build()
+            .await
+            .map_err(map_zbus)?;
+
+        let mut m = RfMetrics::default();
+
+        if let Ok(tech_mask) = modem.access_technologies().await {
+            m.tech = Some(bitmask_to_tech(tech_mask));
+        }
+        if let Ok(state) = three_gpp.registration_state().await {
+            m.registration = Some(registration_from_u32(state));
+        }
+        if let Ok(name) = three_gpp.operator_name().await
+            && !name.is_empty()
+        {
+            m.operator = Some(name);
+        }
+        if let Ok(code) = three_gpp.operator_code().await
+            && !code.is_empty()
+        {
+            m.mcc_mnc = Some(code);
+        }
+        if let Ok(bands) = modem.current_bands().await
+            && !bands.is_empty()
+        {
+            m.band = Some(
+                bands
+                    .iter()
+                    .map(|b| b.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+
+        // Walk tech buckets highest-priority first and take the first one
+        // with readable numeric values. Signal.Setup must have already
+        // been called for the values to be populated.
+        for bucket in [
+            signal.nr5g().await.ok(),
+            signal.lte().await.ok(),
+            signal.umts().await.ok(),
+            signal.evdo().await.ok(),
+            signal.gsm().await.ok(),
+            signal.cdma1x().await.ok(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if merge_signal(&mut m, &bucket) {
+                break;
+            }
+        }
+
+        Ok(m)
     }
 }
 
@@ -104,41 +237,45 @@ impl ModemProvider for ModemManagerProvider {
     }
 
     async fn available(&self) -> bool {
-        // `mmcli --version` is the cheapest reachability check and doesn't
-        // require a live DBus session.
-        Command::new(&self.bin)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await
-            .map(|s| s.success())
-            .unwrap_or(false)
+        // Connection::system works even when MM isn't running; the real
+        // check is whether the service is reachable. A cheap
+        // ObjectManager call does both.
+        let Ok(conn) = self.connection().await else {
+            return false;
+        };
+        match ObjectManagerProxy::builder(conn).build().await {
+            Ok(om) => om.get_managed_objects().await.is_ok(),
+            Err(_) => false,
+        }
     }
 
     async fn list(&self) -> Result<Vec<ModemInfo>> {
-        let v = self.run_json(&["-L"]).await?;
-        let list = v
-            .get("modem-list")
-            .and_then(|x| x.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let mut infos = Vec::with_capacity(list.len());
-        for path in list {
-            let Some(path) = path.as_str() else { continue };
-            match self.fetch_info(path).await {
-                Ok(info) => infos.push(info),
-                Err(e) => tracing::warn!(path, error = %e, "info fetch failed"),
+        let conn = self.connection().await?;
+        let om = ObjectManagerProxy::builder(conn)
+            .build()
+            .await
+            .map_err(map_zbus)?;
+        let objects = om.get_managed_objects().await.map_err(map_zbus)?;
+
+        let mut out = Vec::new();
+        for (path, ifaces) in objects {
+            if !ifaces.contains_key(MM_IFACE) {
+                continue;
+            }
+            let path_str = path.as_str().to_string();
+            match self.fetch_info(conn, &path_str).await {
+                Ok(info) => out.push(info),
+                Err(e) => tracing::warn!(path = %path_str, error = %e, "info fetch failed"),
             }
         }
-        Ok(infos)
+        Ok(out)
     }
 
     async fn snapshot(&self, id: &ModemId) -> Result<ModemSnapshot> {
-        self.prime_signal(&id.0).await;
-        let info = self.fetch_info(&id.0).await?;
-        let metrics = self.fetch_metrics(&id.0).await?;
+        let conn = self.connection().await?;
+        self.prime(conn, &id.0).await;
+        let info = self.fetch_info(conn, &id.0).await?;
+        let metrics = self.fetch_metrics(conn, &id.0).await?;
         Ok(ModemSnapshot {
             info,
             metrics,
@@ -147,150 +284,154 @@ impl ModemProvider for ModemManagerProvider {
     }
 }
 
-impl ModemManagerProvider {
-    async fn fetch_info(&self, id: &str) -> Result<ModemInfo> {
-        let v = self.run_json(&["-m", id]).await?;
-        let modem = v.get("modem").ok_or_else(|| Error::Parse("no `modem` key".into()))?;
-        let generic = modem.get("generic");
-        let three_gpp = modem.get("3gpp");
-        Ok(ModemInfo {
-            id: ModemId(id.to_string()),
-            provider: PROVIDER.to_string(),
-            manufacturer: generic.and_then(|g| g.get("manufacturer")).and_then(str_opt),
-            model: generic.and_then(|g| g.get("model")).and_then(str_opt),
-            imei: three_gpp.and_then(|g| g.get("imei")).and_then(str_opt),
-            iccid: modem
-                .get("sim")
-                .and_then(|s| s.get("iccid"))
-                .and_then(str_opt),
-            interface: generic
-                .and_then(|g| g.get("primary-port"))
-                .and_then(str_opt),
-        })
-    }
-
-    async fn fetch_metrics(&self, id: &str) -> Result<RfMetrics> {
-        let info = self.run_json(&["-m", id]).await?;
-        let signal = self.run_json(&["-m", id, "--signal-get"]).await.ok();
-
-        let mut m = RfMetrics::default();
-        if let Some(modem) = info.get("modem") {
-            let generic = modem.get("generic");
-            let three_gpp = modem.get("3gpp");
-
-            if let Some(tech) = generic
-                .and_then(|g| g.get("access-technologies"))
-                .and_then(|a| a.as_array())
-                .and_then(|a| a.last())
-                .and_then(|v| v.as_str())
-            {
-                m.tech = Some(parse_tech(tech));
-            }
-            if let Some(r) = three_gpp
-                .and_then(|g| g.get("registration-state"))
-                .and_then(str_opt)
-            {
-                m.registration = Some(parse_reg(&r));
-            }
-            m.operator = three_gpp
-                .and_then(|g| g.get("operator-name"))
-                .and_then(str_opt);
-            m.mcc_mnc = three_gpp
-                .and_then(|g| g.get("operator-code"))
-                .and_then(str_opt);
-            if let Some(bands) = generic
-                .and_then(|g| g.get("current-bands"))
-                .and_then(|a| a.as_array())
-            {
-                let joined: Vec<String> = bands
-                    .iter()
-                    .filter_map(|b| b.as_str().map(str::to_string))
-                    .collect();
-                if !joined.is_empty() {
-                    m.band = Some(joined.join(","));
-                }
-            }
-        }
-
-        if let Some(sig) = signal.as_ref().and_then(|s| s.get("modem").and_then(|m| m.get("signal"))) {
-            // Pick the most recent tech bucket that has values. Order matters:
-            // 5G preferred, fall back to LTE/UMTS/CDMA.
-            for bucket in ["5g", "lte", "umts", "evdo", "gsm", "cdma1x"] {
-                if let Some(b) = sig.get(bucket)
-                    && merge_signal(&mut m, b)
-                {
-                    break;
-                }
-            }
-        }
-        Ok(m)
-    }
+fn map_zbus(e: zbus::Error) -> Error {
+    Error::Unavailable(PROVIDER, e.to_string())
 }
 
-fn merge_signal(m: &mut RfMetrics, b: &serde_json::Value) -> bool {
+/// Pull numeric RF values out of a ModemManager signal dict. Returns
+/// whether any field was applied (used by the caller to stop walking
+/// tech buckets after the first populated one).
+fn merge_signal(m: &mut RfMetrics, bucket: &std::collections::HashMap<String, OwnedValue>) -> bool {
     let mut any = false;
-    if let Some(v) = num_opt(b.get("rsrp")) {
-        m.rsrp_dbm = Some(v);
-        any = true;
-    }
-    if let Some(v) = num_opt(b.get("rsrq")) {
-        m.rsrq_db = Some(v);
-        any = true;
-    }
-    if let Some(v) = num_opt(b.get("rssi")) {
+    if let Some(v) = value_as_f32(bucket, "rssi") {
         m.rssi_dbm = Some(v);
         any = true;
     }
-    if let Some(v) = num_opt(b.get("snr")) {
+    if let Some(v) = value_as_f32(bucket, "rsrp") {
+        m.rsrp_dbm = Some(v);
+        any = true;
+    }
+    if let Some(v) = value_as_f32(bucket, "rsrq") {
+        m.rsrq_db = Some(v);
+        any = true;
+    }
+    if let Some(v) = value_as_f32(bucket, "sinr") {
+        m.sinr_db = Some(v);
+        any = true;
+    }
+    if let Some(v) = value_as_f32(bucket, "snr") {
         m.snr_db = Some(v);
         any = true;
     }
-    if let Some(v) = num_opt(b.get("sinr")) {
-        m.sinr_db = Some(v);
-        any = true;
+    // Stash anything else under extras so vendor-specific fields aren't
+    // silently dropped.
+    for (k, v) in bucket {
+        if matches!(k.as_str(), "rssi" | "rsrp" | "rsrq" | "sinr" | "snr") {
+            continue;
+        }
+        if let Some(json) = value_to_json(v) {
+            m.extras.insert(k.clone(), json);
+        }
     }
     any
 }
 
-fn str_opt(v: &serde_json::Value) -> Option<String> {
-    match v.as_str() {
-        Some("--") | Some("") | None => None,
-        Some(s) => Some(s.to_string()),
+fn value_as_f32(
+    bucket: &std::collections::HashMap<String, OwnedValue>,
+    key: &str,
+) -> Option<f32> {
+    let value = bucket.get(key)?;
+    value_to_f64(value).map(|v| v as f32)
+}
+
+fn value_to_f64(v: &OwnedValue) -> Option<f64> {
+    use zbus::zvariant::Value;
+    // ModemManager usually reports floats as a "d" variant; dig through.
+    match v.downcast_ref::<f64>() {
+        Ok(f) => Some(f),
+        Err(_) => match Value::from(v.clone()) {
+            Value::I16(i) => Some(i as f64),
+            Value::U16(i) => Some(i as f64),
+            Value::I32(i) => Some(i as f64),
+            Value::U32(i) => Some(i as f64),
+            Value::I64(i) => Some(i as f64),
+            Value::U64(i) => Some(i as f64),
+            Value::F64(f) => Some(f),
+            _ => None,
+        },
     }
 }
 
-/// mmcli often renders numeric fields as strings like `"-88.00"`, `"--"`, or
-/// `"unknown"`. Treat all non-numeric forms as missing.
-fn num_opt(v: Option<&serde_json::Value>) -> Option<f32> {
-    let v = v?;
-    if let Some(f) = v.as_f64() {
-        return Some(f as f32);
-    }
-    let s = v.as_str()?;
-    if s == "--" || s.eq_ignore_ascii_case("unknown") {
-        return None;
-    }
-    s.parse::<f32>().ok()
-}
-
-fn parse_tech(s: &str) -> AccessTech {
-    match s.to_ascii_lowercase().as_str() {
-        "gsm" | "gprs" | "edge" => AccessTech::Gsm,
-        "umts" => AccessTech::Umts,
-        "hspa" | "hsdpa" | "hsupa" | "hspa-plus" => AccessTech::Hspa,
-        "lte" => AccessTech::Lte,
-        "lte-a" | "lte-advanced" => AccessTech::LteA,
-        "5gnr" | "nr5g" | "5g" => AccessTech::Nr5g,
-        _ => AccessTech::Unknown,
+fn value_to_json(v: &OwnedValue) -> Option<serde_json::Value> {
+    use zbus::zvariant::Value;
+    match Value::from(v.clone()) {
+        Value::Bool(b) => Some(serde_json::Value::Bool(b)),
+        Value::U8(n) => Some(serde_json::json!(n)),
+        Value::I16(n) => Some(serde_json::json!(n)),
+        Value::U16(n) => Some(serde_json::json!(n)),
+        Value::I32(n) => Some(serde_json::json!(n)),
+        Value::U32(n) => Some(serde_json::json!(n)),
+        Value::I64(n) => Some(serde_json::json!(n)),
+        Value::U64(n) => Some(serde_json::json!(n)),
+        Value::F64(n) => Some(serde_json::json!(n)),
+        Value::Str(s) => Some(serde_json::Value::String(s.to_string())),
+        _ => None,
     }
 }
 
-fn parse_reg(s: &str) -> RegistrationState {
-    match s {
-        "home" => RegistrationState::Home,
-        "roaming" => RegistrationState::Roaming,
-        "searching" => RegistrationState::Searching,
-        "denied" => RegistrationState::Denied,
+/// Pick the most advanced tech bit present in the access-technologies
+/// bitmask. Values are `MMModemAccessTechnology` from the MM enum header.
+fn bitmask_to_tech(mask: u32) -> AccessTech {
+    const LTE: u32 = 0x00004000;
+    const HSPA_PLUS: u32 = 0x00000200;
+    const HSPA: u32 = 0x00000100;
+    const HSUPA: u32 = 0x00000080;
+    const HSDPA: u32 = 0x00000040;
+    const UMTS: u32 = 0x00000020;
+    const EDGE: u32 = 0x00000010;
+    const GPRS: u32 = 0x00000008;
+    const GSM_COMPACT: u32 = 0x00000004;
+    const GSM: u32 = 0x00000002;
+    const NR5G: u32 = 0x00008000;
+
+    if mask & NR5G != 0 {
+        AccessTech::Nr5g
+    } else if mask & LTE != 0 {
+        AccessTech::Lte
+    } else if mask & (HSPA | HSPA_PLUS | HSDPA | HSUPA) != 0 {
+        AccessTech::Hspa
+    } else if mask & UMTS != 0 {
+        AccessTech::Umts
+    } else if mask & (GSM | GSM_COMPACT | GPRS | EDGE) != 0 {
+        AccessTech::Gsm
+    } else {
+        AccessTech::Unknown
+    }
+}
+
+/// `MMModem3gppRegistrationState` enum.
+fn registration_from_u32(n: u32) -> RegistrationState {
+    match n {
+        1 => RegistrationState::Home,
+        2 => RegistrationState::Searching,
+        3 => RegistrationState::Denied,
+        5..=8 => RegistrationState::Roaming, // roaming + SMS/CS/PS-only variants
         _ => RegistrationState::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tech_bitmask_picks_highest() {
+        // LTE + HSPA set — LTE wins.
+        assert_eq!(bitmask_to_tech(0x00004100), AccessTech::Lte);
+        // 5GNR set — 5GNR wins over LTE.
+        assert_eq!(bitmask_to_tech(0x0000C000), AccessTech::Nr5g);
+        // Only GSM bits.
+        assert_eq!(bitmask_to_tech(0x00000002), AccessTech::Gsm);
+        // Nothing set.
+        assert_eq!(bitmask_to_tech(0), AccessTech::Unknown);
+    }
+
+    #[test]
+    fn registration_mapping() {
+        assert_eq!(registration_from_u32(1), RegistrationState::Home);
+        assert_eq!(registration_from_u32(2), RegistrationState::Searching);
+        assert_eq!(registration_from_u32(3), RegistrationState::Denied);
+        assert_eq!(registration_from_u32(5), RegistrationState::Roaming);
+        assert_eq!(registration_from_u32(99), RegistrationState::Unknown);
     }
 }

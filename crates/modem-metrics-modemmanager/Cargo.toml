@@ -11,7 +11,9 @@ description = "modem-metrics provider backed by ModemManager via mmcli"
 [dependencies]
 modem-metrics-core = { workspace = true }
 async-trait = { workspace = true }
+futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt", "time", "sync", "process", "io-util"] }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 tracing = { workspace = true }
+zbus = { workspace = true }

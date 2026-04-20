@@ -1,0 +1,92 @@
+//! Hand-written zbus proxy traits for the subset of ModemManager 1
+//! DBus interfaces we care about. Rolled by hand rather than generated
+//! from introspection XML because only a handful of properties matter
+//! for RF metrics and the generated code would be 10× larger.
+//!
+//! ModemManager spec: https://www.freedesktop.org/software/ModemManager/doc/latest/
+
+use std::collections::HashMap;
+
+use zbus::proxy;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+
+/// Manager root. We need it to enumerate the list of currently-present modems.
+#[proxy(
+    interface = "org.freedesktop.DBus.ObjectManager",
+    default_service = "org.freedesktop.ModemManager1",
+    default_path = "/org/freedesktop/ModemManager1"
+)]
+pub trait ObjectManager {
+    fn get_managed_objects(
+        &self,
+    ) -> zbus::Result<HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>>;
+}
+
+/// Core modem properties. IMEI lives on `Modem3gpp`, not here.
+#[proxy(interface = "org.freedesktop.ModemManager1.Modem", default_service = "org.freedesktop.ModemManager1")]
+pub trait Modem {
+    #[zbus(property)]
+    fn manufacturer(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn model(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn equipment_identifier(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn primary_port(&self) -> zbus::Result<String>;
+    /// Bitmask of `MMModemAccessTechnology`. We pick the highest bit that's set.
+    #[zbus(property)]
+    fn access_technologies(&self) -> zbus::Result<u32>;
+    /// (quality_0_to_100, recent_bool). Quality is a derived value, not raw RSRP.
+    #[zbus(property)]
+    fn signal_quality(&self) -> zbus::Result<(u32, bool)>;
+    /// List of `MMModemBand` enum values currently in use.
+    #[zbus(property)]
+    fn current_bands(&self) -> zbus::Result<Vec<u32>>;
+}
+
+/// 3GPP registration + identity (IMEI, operator, MCC-MNC, registration state).
+#[proxy(
+    interface = "org.freedesktop.ModemManager1.Modem.Modem3gpp",
+    default_service = "org.freedesktop.ModemManager1"
+)]
+pub trait Modem3gpp {
+    #[zbus(property)]
+    fn imei(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn operator_name(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn operator_code(&self) -> zbus::Result<String>;
+    /// `MMModem3gppRegistrationState` enum as u32.
+    #[zbus(property)]
+    fn registration_state(&self) -> zbus::Result<u32>;
+}
+
+/// Extended signal interface. `Setup(rate)` turns on periodic sampling —
+/// without it, `Lte`/`Nr5g`/etc. all read as empty dicts. `rate` is in
+/// seconds; 0 disables. Call once per modem with a non-zero value, then
+/// just read the property maps.
+#[proxy(
+    interface = "org.freedesktop.ModemManager1.Modem.Signal",
+    default_service = "org.freedesktop.ModemManager1"
+)]
+pub trait Signal {
+    fn setup(&self, rate: u32) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn rate(&self) -> zbus::Result<u32>;
+
+    // Each tech returns a dict of {"rsrp": f64, "rsrq": f64, "snr": f64, ...}
+    // Missing values are simply absent keys; providers that don't support a
+    // given tech return an empty dict.
+    #[zbus(property)]
+    fn lte(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    #[zbus(property, name = "Nr5g")]
+    fn nr5g(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    #[zbus(property)]
+    fn umts(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    #[zbus(property)]
+    fn evdo(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    #[zbus(property)]
+    fn gsm(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    #[zbus(property, name = "Cdma1x")]
+    fn cdma1x(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+}
