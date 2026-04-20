@@ -178,6 +178,21 @@ pub trait ModemProvider: Send + Sync + 'static {
         }
         Ok(out)
     }
+
+    /// Device paths this provider needs exclusive access to. Used by
+    /// [`registry::Registry`] to refuse to register two providers that
+    /// would fight over the same modem.
+    ///
+    /// Typical claims: `/dev/cdc-wdm0`, `/dev/ttyUSB2`, `wwan0`. A
+    /// provider talking to an HTTP API (HiLink, MiFi) claims nothing —
+    /// those don't race with kernel-owned character devices.
+    ///
+    /// Default returns empty. Providers that do claim devices should
+    /// list them at construction time (static over the provider's
+    /// lifetime); dynamic claim updates are not supported.
+    fn exclusive_claims(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Type-erased handle used by registries.

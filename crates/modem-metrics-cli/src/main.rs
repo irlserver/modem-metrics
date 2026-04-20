@@ -25,9 +25,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut registry = Registry::new();
     #[cfg(feature = "modemmanager")]
     {
-        registry.push(std::sync::Arc::new(
-            modem_metrics_modemmanager::ModemManagerProvider::new(),
-        ));
+        registry
+            .push(std::sync::Arc::new(
+                modem_metrics_modemmanager::ModemManagerProvider::new(),
+            ))
+            .expect("first provider cannot conflict");
     }
 
     let names = registry.list_available().await?;
