@@ -1,0 +1,23 @@
+Cargo.toml
+  1aac6ebbf21e8ee1 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.3.0",
+  "base_commit_sha": "74b1d14ca03e62352a974339547dc2686fc2371d",
+  "prompts": {
+    "1aac6ebbf21e8ee1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a99f9bb7-4fb6-4787-96bc-e56d187a5b09",
+        "model": "claude-opus-4-7"
+      },
+      "human_author": "datagutt",
+      "messages": [],
+      "total_additions": 1,
+      "total_deletions": 1,
+      "accepted_lines": 1,
+      "overriden_lines": 0
+    }
+  }
+}
