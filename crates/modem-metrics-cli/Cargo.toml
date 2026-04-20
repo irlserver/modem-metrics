@@ -1,0 +1,25 @@
+[package]
+name = "modem-metrics-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Probe all registered modem-metrics providers and print JSON snapshots"
+
+[[bin]]
+name = "modem-metrics-probe"
+path = "src/main.rs"
+
+[dependencies]
+modem-metrics-core = { workspace = true }
+modem-metrics-modemmanager = { workspace = true, optional = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "signal"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[features]
+default = ["modemmanager"]
+modemmanager = ["dep:modem-metrics-modemmanager"]

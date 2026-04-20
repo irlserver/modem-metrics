@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/modem-metrics-core",
+    "crates/modem-metrics-modemmanager",
+    "crates/modem-metrics-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/irlserver/modem-metrics"
+authors = ["Thomas Lekanger <datagutt@lekanger.no>"]
+
+[workspace.dependencies]
+modem-metrics-core = { path = "crates/modem-metrics-core", version = "0.1.0" }
+modem-metrics-modemmanager = { path = "crates/modem-metrics-modemmanager", version = "0.1.0" }
+
+async-trait = "0.1"
+futures = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "process", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
