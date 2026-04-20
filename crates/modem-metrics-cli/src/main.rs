@@ -21,16 +21,43 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(1000);
+    let at_devices: Vec<String> = collect_multi(&args, "--at-device");
+    let mifi_urls: Vec<String> = collect_multi(&args, "--mifi-url");
 
     let mut registry = Registry::new();
     #[cfg(feature = "modemmanager")]
     {
-        registry
-            .push(std::sync::Arc::new(
-                modem_metrics_modemmanager::ModemManagerProvider::new(),
-            ))
-            .expect("first provider cannot conflict");
+        register(
+            &mut registry,
+            std::sync::Arc::new(modem_metrics_modemmanager::ModemManagerProvider::new()),
+            "modemmanager",
+        );
     }
+    #[cfg(feature = "at")]
+    {
+        for dev in &at_devices {
+            let cfg = modem_metrics_at::AtProviderConfig::new(dev);
+            register(
+                &mut registry,
+                std::sync::Arc::new(modem_metrics_at::AtProvider::new(cfg)),
+                "at",
+            );
+        }
+    }
+    #[cfg(feature = "netgear")]
+    {
+        for url in &mifi_urls {
+            let cfg = modem_metrics_netgear::NetgearConfig::new(url.clone());
+            register(
+                &mut registry,
+                std::sync::Arc::new(modem_metrics_netgear::NetgearProvider::new(cfg)),
+                "netgear-mifi",
+            );
+        }
+    }
+    // Silence unused-variable warnings when a provider feature is off.
+    let _ = &at_devices;
+    let _ = &mifi_urls;
 
     let names = registry.list_available().await?;
     if names.is_empty() {
@@ -61,4 +88,30 @@ async fn emit(r: &Registry) {
             Err(e) => tracing::warn!(error = %e, "serialize snapshot"),
         }
     }
+}
+
+fn register(
+    registry: &mut Registry,
+    provider: modem_metrics_core::DynProvider,
+    name: &'static str,
+) {
+    if let Err(e) = registry.push(provider) {
+        tracing::warn!(provider = name, error = %e, "provider rejected (claim conflict?)");
+    }
+}
+
+/// Collect every occurrence of `--flag value` pair from the CLI args.
+/// Multi-valued flags (e.g. `--at-device /dev/ttyUSB2 --at-device /dev/ttyUSB6`)
+/// let operators add several modems from the command line.
+fn collect_multi(args: &[String], flag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == flag
+            && let Some(value) = iter.next()
+        {
+            out.push(value.clone());
+        }
+    }
+    out
 }

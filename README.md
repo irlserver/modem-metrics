@@ -10,7 +10,9 @@ A small trait crate plus one or more provider crates. Consumers wire the provide
 | --- | --- |
 | `modem-metrics-core` | `ModemProvider` trait, `RfMetrics`, `ModemSnapshot`, `Registry` |
 | `modem-metrics-modemmanager` | Provider backed by ModemManager over DBus (zbus) |
-| `modem-metrics-cli` | Small `modem-metrics-probe` binary that polls every provider and emits NDJSON |
+| `modem-metrics-at` | Serial AT-command provider (Quectel, SimCom, Fibocom, Telit) |
+| `modem-metrics-netgear` | NETGEAR Nighthawk / MiFi HTTP API provider (M1, MR1100, LM1200) |
+| `modem-metrics-cli` | `modem-metrics-probe` binary that polls every registered provider and emits NDJSON |
 
 Each provider is a separate crate so consumers opt in only to the backends they actually need. Unknown or vendor-specific fields flow through `RfMetrics::extras` instead of being lost.
 
@@ -29,11 +31,17 @@ let snapshots = r.snapshot_all().await;
 ## Probe binary
 
 ```
+# Default: only ModemManager.
 cargo run -p modem-metrics-cli -- --interval-ms 1000
-cargo run -p modem-metrics-cli -- --once
+
+# Add AT serial and MiFi providers (requires building with their features).
+cargo run -p modem-metrics-cli --features all-providers -- \
+    --at-device /dev/ttyUSB2 \
+    --at-device /dev/ttyUSB6 \
+    --mifi-url http://192.168.1.1
 ```
 
-Emits one JSON object per modem per tick on stdout.
+Emits one JSON object per modem per tick on stdout. `--once` runs a single poll and exits.
 
 ## Adding a provider
 
