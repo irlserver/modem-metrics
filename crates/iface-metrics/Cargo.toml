@@ -1,0 +1,17 @@
+[package]
+name = "iface-metrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Per-interface byte counters, oper-state, IPs, and gateway from /sys and /proc on Linux"
+
+[dependencies]
+tokio = { workspace = true, features = ["rt", "fs", "sync", "macros"] }
+futures = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+if-addrs = "0.13"

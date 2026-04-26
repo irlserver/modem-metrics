@@ -6,6 +6,7 @@ members = [
     "crates/modem-metrics-at",
     "crates/modem-metrics-netgear",
     "crates/modem-metrics-cli",
+    "crates/iface-metrics",
 ]
 
 [workspace.package]
@@ -21,6 +22,7 @@ modem-metrics-core = { path = "crates/modem-metrics-core", version = "0.1.0" }
 modem-metrics-modemmanager = { path = "crates/modem-metrics-modemmanager", version = "0.1.0" }
 modem-metrics-at = { path = "crates/modem-metrics-at", version = "0.1.0" }
 modem-metrics-netgear = { path = "crates/modem-metrics-netgear", version = "0.1.0" }
+iface-metrics = { path = "crates/iface-metrics", version = "0.1.0" }
 
 async-trait = "0.1"
 futures = "0.3"
