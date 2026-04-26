@@ -23,8 +23,8 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use modem_metrics_core::{
-    AccessTech, Error, ModemId, ModemInfo, ModemProvider, ModemSnapshot, RegistrationState,
-    Result, RfMetrics,
+    AccessTech, Error, ModemId, ModemInfo, ModemProvider, ModemSnapshot, ModemState,
+    RegistrationState, Result, RfMetrics,
 };
 use tokio::sync::{Mutex, OnceCell};
 use zbus::Connection;
@@ -181,6 +181,9 @@ impl ModemManagerProvider {
 
         if let Ok(tech_mask) = modem.access_technologies().await {
             m.tech = Some(bitmask_to_tech(tech_mask));
+        }
+        if let Ok(s) = modem.state().await {
+            m.state = Some(ModemState::from_mm_state(s));
         }
         if let Ok(state) = three_gpp.registration_state().await {
             m.registration = Some(registration_from_u32(state));

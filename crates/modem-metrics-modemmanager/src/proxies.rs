@@ -36,6 +36,10 @@ pub trait Modem {
     /// Bitmask of `MMModemAccessTechnology`. We pick the highest bit that's set.
     #[zbus(property)]
     fn access_technologies(&self) -> zbus::Result<u32>;
+    /// `MMModemState` enum — modem lifecycle (failed/locked/disabled/.../connected).
+    /// Signed because `failed` is -1.
+    #[zbus(property)]
+    fn state(&self) -> zbus::Result<i32>;
     /// (quality_0_to_100, recent_bool). Quality is a derived value, not raw RSRP.
     #[zbus(property)]
     fn signal_quality(&self) -> zbus::Result<(u32, bool)>;
