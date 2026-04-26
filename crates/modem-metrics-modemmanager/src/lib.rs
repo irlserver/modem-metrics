@@ -15,9 +15,10 @@
 //! After bootstrap, each snapshot is a handful of property reads over
 //! an already-open DBus connection — effectively free.
 
-mod proxies;
+pub mod proxies;
+mod scan;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -30,9 +31,9 @@ use tokio::sync::{Mutex, OnceCell};
 use zbus::Connection;
 use zbus::zvariant::{ObjectPath, OwnedValue};
 
-use proxies::{ModemProxy, Modem3gppProxy, ObjectManagerProxy, SignalProxy};
+use proxies::{Modem3gppProxy, ModemProxy, ObjectManagerProxy, SignalProxy};
 
-const PROVIDER: &str = "modemmanager";
+pub(crate) const PROVIDER: &str = "modemmanager";
 const MM_IFACE: &str = "org.freedesktop.ModemManager1.Modem";
 
 /// ModemManager provider (zbus). Cheap to clone — the inner connection
@@ -46,6 +47,10 @@ pub struct ModemManagerProvider {
     /// so the property dicts (`Lte`, `Nr5g`, ...) are populated when we
     /// read them. Cached per provider instance.
     primed: Arc<Mutex<HashSet<String>>>,
+    /// Per-modem-path mutex guarding `Modem3gpp.Scan` calls — keeps two
+    /// scans against the same modem from racing inside this provider.
+    /// Lives in `lib.rs` rather than `scan.rs` so `Clone` works.
+    pub(crate) scan_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     signal_rate_sec: u32,
 }
 
@@ -54,6 +59,7 @@ impl Default for ModemManagerProvider {
         Self {
             conn: Arc::new(OnceCell::new()),
             primed: Arc::new(Mutex::new(HashSet::new())),
+            scan_locks: Arc::new(Mutex::new(HashMap::new())),
             signal_rate_sec: 5,
         }
     }

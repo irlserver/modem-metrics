@@ -63,6 +63,39 @@ pub trait Modem3gpp {
     /// `MMModem3gppRegistrationState` enum as u32.
     #[zbus(property)]
     fn registration_state(&self) -> zbus::Result<u32>;
+    /// 3GPP network scan. Returns one dict per nearby PLMN with keys
+    /// `operator-code`, `operator-long`, `operator-short`,
+    /// `access-technology` (u32 bitmask), `status` (u32). Blocks for
+    /// 10–40 s on real hardware — caller is responsible for using a
+    /// long timeout (`zbus::proxy::Builder::call_timeout` or pass via
+    /// the call site).
+    fn scan(&self) -> zbus::Result<Vec<HashMap<String, OwnedValue>>>;
+}
+
+/// Modem location interface. `Capabilities` is a bitmask of supported
+/// sources: 1=3GPP-LAC-CI, 2=GPS-RAW, 4=GPS-NMEA, 8=CDMA-BS, plus higher
+/// bits for AGPS variants we don't currently consume. `Setup` must be
+/// called once with the desired source mask before `Location` is
+/// populated for those sources.
+#[proxy(
+    interface = "org.freedesktop.ModemManager1.Modem.Location",
+    default_service = "org.freedesktop.ModemManager1"
+)]
+pub trait Location {
+    #[zbus(property)]
+    fn capabilities(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn enabled(&self) -> zbus::Result<u32>;
+    /// Map of source-bit → variant payload. Layout depends on the bit:
+    /// 1 → struct of strings/u32s (MCC, MNC, LAC, CID, TAC),
+    /// 2 → struct of doubles (lat, lon, alt, ...),
+    /// 4 → string (raw NMEA sentences NUL-separated),
+    /// 8 → struct of doubles (lat, lon).
+    #[zbus(property)]
+    fn location(&self) -> zbus::Result<HashMap<u32, OwnedValue>>;
+    fn setup(&self, sources: u32, signal_location: bool) -> zbus::Result<()>;
+    #[zbus(name = "GetLocation")]
+    fn get_location(&self) -> zbus::Result<HashMap<u32, OwnedValue>>;
 }
 
 /// Extended signal interface. `Setup(rate)` turns on periodic sampling —
