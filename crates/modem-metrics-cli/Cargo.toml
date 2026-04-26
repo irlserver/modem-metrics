@@ -17,6 +17,9 @@ modem-metrics-core = { workspace = true }
 modem-metrics-modemmanager = { workspace = true, optional = true }
 modem-metrics-at = { workspace = true, optional = true }
 modem-metrics-netgear = { workspace = true, optional = true }
+modem-metrics-gps = { workspace = true, optional = true }
+iface-metrics = { workspace = true, optional = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "signal"] }
 tracing = { workspace = true }
@@ -27,4 +30,9 @@ default = ["modemmanager"]
 modemmanager = ["dep:modem-metrics-modemmanager"]
 at = ["dep:modem-metrics-at"]
 netgear = ["dep:modem-metrics-netgear"]
-all-providers = ["modemmanager", "at", "netgear"]
+gps = ["dep:modem-metrics-gps"]
+iface = ["dep:iface-metrics"]
+# `scan` only adds the CLI flag and the call into the MM scan impl —
+# the trait itself lives in core and is always linked in.
+scan = ["modemmanager"]
+all-providers = ["modemmanager", "at", "netgear", "gps", "iface", "scan"]
