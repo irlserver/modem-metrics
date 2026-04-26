@@ -1,0 +1,28 @@
+[package]
+name = "modem-metrics-gps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Location/GPS providers for modem-metrics — ModemManager DBus + AT vendor commands"
+
+[features]
+default = ["modemmanager", "at", "nmea-parse"]
+modemmanager = ["dep:zbus"]
+at = ["dep:tokio-serial"]
+nmea-parse = ["dep:nmea"]
+
+[dependencies]
+modem-metrics-core = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "io-util"] }
+tracing = { workspace = true }
+zbus = { workspace = true, optional = true }
+tokio-serial = { workspace = true, optional = true }
+nmea = { version = "0.7", optional = true, default-features = false, features = ["std", "GNSS"] }
