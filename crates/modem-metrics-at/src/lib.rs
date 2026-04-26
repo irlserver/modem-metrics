@@ -32,8 +32,8 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use modem_metrics_core::{
-    Error, ModemId, ModemInfo, ModemProvider, ModemSnapshot, RegistrationState, Result,
-    RfMetrics,
+    AccessTech, Error, ModemId, ModemInfo, ModemProvider, ModemSnapshot, RegistrationState,
+    Result, RfMetrics,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Mutex;
@@ -275,7 +275,9 @@ fn parse_csq(response: &str) -> Option<(f32, f32)> {
     Some((dbm, ber_raw as f32))
 }
 
-/// `+COPS: <mode>,<format>,"<name>",<act>`
+/// `+COPS: <mode>,<format>,"<name>",<act>` — `<act>` is the numeric
+/// 3GPP TS 27.007 access technology. Values are dense and span several
+/// generations including NSA / SA 5G.
 fn parse_cops(response: &str, m: &mut RfMetrics) {
     let Some(body) = response.split_once("+COPS:").map(|(_, s)| s.trim()) else {
         return;
@@ -294,6 +296,26 @@ fn parse_cops(response: &str, m: &mut RfMetrics) {
                 m.operator = Some(name.to_string());
             }
         }
+    }
+    if let Some(act_raw) = parts.get(3)
+        && let Ok(act) = act_raw.trim().parse::<u32>()
+    {
+        m.tech = Some(act_to_tech(act));
+    }
+}
+
+/// Map `+COPS` `<AcT>` numeric value to [`AccessTech`]. Values from
+/// 3GPP TS 27.007 §7.3 (later revisions added 10..=13 for 5G).
+fn act_to_tech(act: u32) -> AccessTech {
+    match act {
+        0 | 1 | 3 | 8 => AccessTech::Gsm, // GSM, GSM Compact, GSM/EDGE, EC-GSM-IoT
+        2 => AccessTech::Umts,
+        4 | 5 | 6 => AccessTech::Hspa, // HSDPA / HSUPA / HSPA+
+        7 | 9 => AccessTech::Lte,      // E-UTRAN, NB-S1
+        10 => AccessTech::Lte,         // E-UTRA connected to a 5GCN
+        11 | 12 => AccessTech::Nr5g,   // NR/NG-RAN
+        13 => AccessTech::Nr5gNsa,     // E-UTRA-NR dual-connectivity
+        _ => AccessTech::Unknown,
     }
 }
 
@@ -347,6 +369,14 @@ mod tests {
         let mut m = RfMetrics::default();
         parse_cops(r#"+COPS: 0,2,"24201",7"#, &mut m);
         assert_eq!(m.mcc_mnc.as_deref(), Some("24201"));
+        assert_eq!(m.tech, Some(AccessTech::Lte));
+    }
+
+    #[test]
+    fn cops_picks_5g_nsa_act() {
+        let mut m = RfMetrics::default();
+        parse_cops(r#"+COPS: 0,0,"Telenor",13"#, &mut m);
+        assert_eq!(m.tech, Some(AccessTech::Nr5gNsa));
     }
 
     #[test]
