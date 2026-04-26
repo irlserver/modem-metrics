@@ -19,7 +19,9 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+pub mod location;
 pub mod registry;
+pub mod scan;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -233,7 +235,7 @@ pub struct ModemSnapshot {
     pub at: SystemTime,
 }
 
-mod ts_millis {
+pub(crate) mod ts_millis {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
