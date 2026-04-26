@@ -2,3 +2,4 @@
 Cargo.lock.old
 *.swp
 .DS_Store
+.vscode/
