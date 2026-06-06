@@ -44,14 +44,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(1000);
     let at_devices: Vec<String> = collect_multi(&args, "--at-device");
     let mifi_urls: Vec<String> = collect_multi(&args, "--mifi-url");
+    // Each `--huawei-device` is `url[,username,password]`, so a single flag
+    // carries this device's own credentials. Repeat the flag (with different
+    // urls and, where needed, different logins) to front a mixed fleet.
+    let huawei_devices: Vec<String> = collect_multi(&args, "--huawei-device");
     let gps_at_devices: Vec<String> = collect_multi(&args, "--at-gps-device");
     let iface_only: Vec<String> = collect_multi(&args, "--iface-only");
 
     let mut registry = Registry::new();
 
     #[cfg(feature = "modemmanager")]
-    let mm_provider =
-        std::sync::Arc::new(modem_metrics_modemmanager::ModemManagerProvider::new());
+    let mm_provider = std::sync::Arc::new(modem_metrics_modemmanager::ModemManagerProvider::new());
     #[cfg(feature = "modemmanager")]
     {
         register(
@@ -83,8 +86,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    #[cfg(feature = "huawei")]
+    {
+        for spec in &huawei_devices {
+            let cfg = parse_huawei_spec(spec);
+            register(
+                &mut registry,
+                std::sync::Arc::new(modem_metrics_huawei::HuaweiProvider::new(cfg)),
+                "huawei",
+            );
+        }
+    }
+
     // Silence unused-variable warnings when a provider feature is off.
-    let _ = (&at_devices, &mifi_urls, &gps_at_devices);
+    let _ = (&at_devices, &mifi_urls, &gps_at_devices, &huawei_devices);
 
     let names = registry.list_available().await?;
     if names.is_empty() && !do_iface {
@@ -108,8 +123,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Optional GPS providers — built lazily so a missing device path
     // doesn't crash startup.
     #[cfg(feature = "gps")]
-    let gps_providers: Vec<DynLocationProvider> =
-        gps_providers_from(&mm_provider, &gps_at_devices);
+    let gps_providers: Vec<DynLocationProvider> = gps_providers_from(&mm_provider, &gps_at_devices);
     #[cfg(not(feature = "gps"))]
     let _gps_providers: Vec<()> = Vec::new();
     #[cfg(feature = "gps")]
@@ -291,6 +305,24 @@ fn register(
 ) {
     if let Err(e) = registry.push(provider) {
         tracing::warn!(provider = name, error = %e, "provider rejected (claim conflict?)");
+    }
+}
+
+/// Parse a `--huawei-device` spec of the form `url[,username,password]`.
+/// URLs carry no commas, so a plain comma split cleanly separates the
+/// optional per-device credentials. A lone password (`url,,pass`) defaults
+/// the username to `admin`, the Huawei factory default.
+#[cfg(feature = "huawei")]
+fn parse_huawei_spec(spec: &str) -> modem_metrics_huawei::HuaweiConfig {
+    let mut parts = spec.splitn(3, ',');
+    let url = parts.next().unwrap_or("").trim();
+    let username = parts.next().map(str::trim).filter(|s| !s.is_empty());
+    let password = parts.next().map(str::trim).filter(|s| !s.is_empty());
+
+    let cfg = modem_metrics_huawei::HuaweiConfig::new(url);
+    match (username, password) {
+        (_, Some(pass)) => cfg.with_credentials(username.unwrap_or("admin"), pass),
+        _ => cfg,
     }
 }
 

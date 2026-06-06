@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Workspace
 
-Cargo workspace, edition 2024, MSRV 1.88. Five crates under `crates/`:
+Cargo workspace, edition 2024, MSRV 1.88. Crates under `crates/`:
 
 | Crate | Role |
 | --- | --- |
@@ -12,6 +12,7 @@ Cargo workspace, edition 2024, MSRV 1.88. Five crates under `crates/`:
 | `modem-metrics-modemmanager` | ModemManager via DBus (zbus, system bus) |
 | `modem-metrics-at` | Serial AT commands (Quectel, SimCom, Fibocom, Telit) over `tokio-serial` |
 | `modem-metrics-netgear` | NETGEAR Nighthawk / MiFi `http://<device>/api/model.json` (ureq, blocking inside spawn_blocking) |
+| `modem-metrics-huawei` | Huawei HiLink XML web API `http://<device>/api/...` (ureq + quick-xml, stateful session + adaptive login) |
 | `modem-metrics-cli` | `modem-metrics-probe` binary, NDJSON to stdout |
 
 Every workspace dep lives in the root `Cargo.toml` `[workspace.dependencies]`. New deps go there first, then are referenced as `dep = { workspace = true }` from the consuming crate.
@@ -57,6 +58,12 @@ Both implemented in `crates/modem-metrics-core/src/registry.rs`, both with tests
 ### ModemManager provider specifics
 
 Direct zbus, not `mmcli` shellout (the previous implementation forked per poll). Bootstrap flow per modem (`crates/modem-metrics-modemmanager/src/lib.rs`): enumerate via `ObjectManager` on `/org/freedesktop/ModemManager1`, resolve `ModemProxy` / `Modem3gppProxy` / `SignalProxy` (defined in `proxies.rs`), then call `Signal.Setup(rate)` once per modem path so the per-tech property dicts (`Lte`, `Nr5g`, ...) actually get refreshed server-side. The "primed" set is cached on the provider so `Signal.Setup` only runs once per modem path per process lifetime.
+
+### Huawei provider specifics
+
+One `HuaweiProvider` fronts one device; register several with their own `HuaweiConfig` (each carrying its own credentials) for a mixed fleet. The HiLink web API is XML and stateful, so the session machinery lives in `client.rs` while `lib.rs` does field mapping and `xml.rs` flattens each `<response>` document into a `tag -> text` map.
+
+Session lifecycle (`crates/modem-metrics-huawei/src/client.rs`): `GET /api/webserver/SesTokInfo` yields a `SessionID` cookie plus a `__RequestVerificationToken`; both replay on later requests, and the device rotates the token (and sometimes the cookie) on most replies, so every response is harvested for fresh values. Login is adaptive per device: `GET /api/user/state-login` reports whether a login is needed and which `password_type` it wants (0 = base64, 4 = salted SHA-256, encoded by `encode_password` to match huawei-lte-api). Open devices report `State == 0` and skip login entirely. The error envelope `<error><code>N</code></error>` arrives with HTTP 200, so `xml::error_code` inspects the body; `device/information` gates session health while `device/signal` / `net/current-plmn` / `monitoring/status` are tolerated as empty on locked devices. Sessions are not expiry-tracked: `fetch` retries once from a clean session on any failure, which also recovers a rotated-out token.
 
 ## Repo conventions
 
