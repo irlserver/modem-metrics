@@ -203,6 +203,7 @@ impl LocationProvider for ModemManagerLocationProvider {
                 imei: None,
                 iccid: None,
                 interface: None,
+                object_path: Some(path_str.clone()),
             });
         }
         Ok(out)

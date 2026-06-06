@@ -46,6 +46,14 @@ pub trait Modem {
     /// List of `MMModemBand` enum values currently in use.
     #[zbus(property)]
     fn current_bands(&self) -> zbus::Result<Vec<u32>>;
+    /// `MMModemLock` enum: which credential (if any) the SIM is waiting on
+    /// before the modem can register (none / sim-pin / sim-puk / ...).
+    #[zbus(property)]
+    fn unlock_required(&self) -> zbus::Result<u32>;
+    /// Map of `MMModemLock` enum -> remaining attempts before the next
+    /// escalation (e.g. sim-pin -> 3, sim-puk -> 10).
+    #[zbus(property)]
+    fn unlock_retries(&self) -> zbus::Result<HashMap<u32, u32>>;
 }
 
 /// 3GPP registration + identity (IMEI, operator, MCC-MNC, registration state).

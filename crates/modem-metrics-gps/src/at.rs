@@ -200,6 +200,7 @@ impl LocationProvider for AtLocationProvider {
             imei: None,
             iccid: None,
             interface: Some(self.config.device.clone()),
+            object_path: None,
         }])
     }
 

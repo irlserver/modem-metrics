@@ -25,7 +25,7 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use modem_metrics_core::{
     AccessTech, Error, ModemId, ModemInfo, ModemProvider, ModemSnapshot, ModemState,
-    RegistrationState, Result, RfMetrics,
+    RegistrationState, Result, RfMetrics, SimLock, UnlockRequired,
 };
 use tokio::sync::{Mutex, OnceCell};
 use zbus::Connection;
@@ -158,6 +158,8 @@ impl ModemManagerProvider {
             imei,
             iccid: None,
             interface,
+            // The DBus path is how irld addresses this modem for SIM unlock.
+            object_path: Some(path.to_string()),
         })
     }
 
@@ -214,6 +216,20 @@ impl ModemManagerProvider {
                     .collect::<Vec<_>>()
                     .join(","),
             );
+        }
+
+        if let Ok(req) = modem.unlock_required().await {
+            let retries = modem
+                .unlock_retries()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(lock, count)| lock_name(lock).map(|name| (name.to_string(), count)))
+                .collect();
+            m.sim_lock = Some(SimLock {
+                required: unlock_from_mm(req),
+                retries,
+            });
         }
 
         // Walk tech buckets highest-priority first and take the first one
@@ -416,6 +432,31 @@ fn registration_from_u32(n: u32) -> RegistrationState {
         3 => RegistrationState::Denied,
         5..=8 => RegistrationState::Roaming, // roaming + SMS/CS/PS-only variants
         _ => RegistrationState::Unknown,
+    }
+}
+
+/// `MMModemLock` enum. Values past sim-puk2 are non-SIM locks (PH/NET/CORP)
+/// we do not handle, mapped to `Unknown`.
+fn unlock_from_mm(n: u32) -> UnlockRequired {
+    match n {
+        1 => UnlockRequired::None,
+        2 => UnlockRequired::SimPin,
+        3 => UnlockRequired::SimPin2,
+        4 => UnlockRequired::SimPuk,
+        5 => UnlockRequired::SimPuk2,
+        _ => UnlockRequired::Unknown,
+    }
+}
+
+/// Stable name for the SIM lock types we report retry counts for. `None`
+/// drops non-SIM lock types from the retries map.
+fn lock_name(n: u32) -> Option<&'static str> {
+    match n {
+        2 => Some("sim_pin"),
+        3 => Some("sim_pin2"),
+        4 => Some("sim_puk"),
+        5 => Some("sim_puk2"),
+        _ => None,
     }
 }
 

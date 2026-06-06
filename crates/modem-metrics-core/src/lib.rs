@@ -194,6 +194,11 @@ pub struct ModemInfo {
     pub imei: Option<String>,
     pub iccid: Option<String>,
     pub interface: Option<String>,
+    /// Provider-native object path used to address this modem for control
+    /// operations (e.g. the ModemManager DBus path `/org/.../Modem/0`).
+    /// `None` for providers that have no such addressing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_path: Option<String>,
 }
 
 /// RF + registration metrics. All numeric fields are optional: providers populate
@@ -222,9 +227,38 @@ pub struct RfMetrics {
     pub nr_arfcn: Option<u32>,
     pub band: Option<String>,
 
+    /// SIM lock state, when the provider can read it. `None` means the
+    /// provider does not expose lock state; `Some(required: None)` means the
+    /// SIM is not locked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sim_lock: Option<SimLock>,
+
     /// Vendor-specific fields that don't fit the common schema.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extras: BTreeMap<String, serde_json::Value>,
+}
+
+/// Which credential the SIM is waiting on before the modem can register.
+/// Mirrors the relevant subset of ModemManager's `MMModemLock`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnlockRequired {
+    None,
+    SimPin,
+    SimPin2,
+    SimPuk,
+    SimPuk2,
+    Unknown,
+}
+
+/// SIM lock state: what the modem is waiting on, plus remaining attempts per
+/// lock type before the next escalation (PIN exhaustion locks to PUK).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimLock {
+    pub required: UnlockRequired,
+    /// Lock name (`sim_pin`, `sim_puk`, ...) -> attempts remaining.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retries: BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

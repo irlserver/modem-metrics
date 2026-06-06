@@ -185,6 +185,7 @@ mod tests {
                 imei: imei.map(str::to_string),
                 iccid: None,
                 interface: None,
+                object_path: None,
             },
             metrics: RfMetrics::default(),
             at: SystemTime::now(),
