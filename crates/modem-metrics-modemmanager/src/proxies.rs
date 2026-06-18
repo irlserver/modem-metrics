@@ -23,7 +23,10 @@ pub trait ObjectManager {
 }
 
 /// Core modem properties. IMEI lives on `Modem3gpp`, not here.
-#[proxy(interface = "org.freedesktop.ModemManager1.Modem", default_service = "org.freedesktop.ModemManager1")]
+#[proxy(
+    interface = "org.freedesktop.ModemManager1.Modem",
+    default_service = "org.freedesktop.ModemManager1"
+)]
 pub trait Modem {
     #[zbus(property)]
     fn manufacturer(&self) -> zbus::Result<String>;
@@ -54,6 +57,25 @@ pub trait Modem {
     /// escalation (e.g. sim-pin -> 3, sim-puk -> 10).
     #[zbus(property)]
     fn unlock_retries(&self) -> zbus::Result<HashMap<u32, u32>>;
+    /// Array of active bearer object paths for this modem.
+    #[zbus(property)]
+    fn bearers(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+}
+
+/// Data bearer. Each modem can have zero or more; a bearer is created when
+/// ModemManager connects the modem to a packet data network.
+#[proxy(
+    interface = "org.freedesktop.ModemManager1.Bearer",
+    default_service = "org.freedesktop.ModemManager1"
+)]
+pub trait Bearer {
+    /// Whether this bearer is actively transferring data.
+    #[zbus(property)]
+    fn connected(&self) -> zbus::Result<bool>;
+    /// Traffic statistics dict. Keys are hyphenated: `rx-bytes`, `tx-bytes`,
+    /// `duration`. Values are uint64. Resets when the bearer reconnects.
+    #[zbus(property)]
+    fn stats(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
 }
 
 /// 3GPP registration + identity (IMEI, operator, MCC-MNC, registration state).

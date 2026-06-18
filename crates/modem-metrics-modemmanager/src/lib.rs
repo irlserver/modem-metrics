@@ -31,7 +31,7 @@ use tokio::sync::{Mutex, OnceCell};
 use zbus::Connection;
 use zbus::zvariant::{ObjectPath, OwnedValue};
 
-use proxies::{Modem3gppProxy, ModemProxy, ObjectManagerProxy, SignalProxy};
+use proxies::{BearerProxy, Modem3gppProxy, ModemProxy, ObjectManagerProxy, SignalProxy};
 
 pub(crate) const PROVIDER: &str = "modemmanager";
 const MM_IFACE: &str = "org.freedesktop.ModemManager1.Modem";
@@ -251,6 +251,49 @@ impl ModemManagerProvider {
             }
         }
 
+        // Read data counters from the first connected bearer. ModemManager
+        // resets these when the bearer reconnects; irld accumulates them into
+        // a cycle total. If more than one bearer is connected, we take the
+        // first one only.
+        // TODO: multi-bearer accounting (dual-SIM or bonded) is out of scope
+        // for v1; revisit when a device with multiple simultaneous bearers
+        // is available for testing.
+        if let Ok(bearer_paths) = modem.bearers().await {
+            'bearers: for bearer_path in bearer_paths {
+                let bearer_result = BearerProxy::builder(conn)
+                    .path(bearer_path.clone())
+                    .map_err(map_zbus)?
+                    .build()
+                    .await;
+                let bearer = match bearer_result {
+                    Ok(b) => b,
+                    Err(e) => {
+                        tracing::debug!(path = %bearer_path, error = %e, "bearer proxy build failed");
+                        continue;
+                    }
+                };
+                match bearer.connected().await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        tracing::debug!(path = %bearer_path, error = %e, "bearer connected read failed");
+                        continue;
+                    }
+                }
+                match bearer.stats().await {
+                    Ok(stats) => {
+                        m.rx_bytes = value_as_u64(&stats, "rx-bytes");
+                        m.tx_bytes = value_as_u64(&stats, "tx-bytes");
+                    }
+                    Err(e) => {
+                        tracing::debug!(path = %bearer_path, error = %e, "bearer stats read failed");
+                    }
+                }
+                // Only read the first connected bearer.
+                break 'bearers;
+            }
+        }
+
         Ok(m)
     }
 }
@@ -351,12 +394,23 @@ fn merge_signal(m: &mut RfMetrics, bucket: &std::collections::HashMap<String, Ow
     any
 }
 
-fn value_as_f32(
-    bucket: &std::collections::HashMap<String, OwnedValue>,
-    key: &str,
-) -> Option<f32> {
+fn value_as_f32(bucket: &std::collections::HashMap<String, OwnedValue>, key: &str) -> Option<f32> {
     let value = bucket.get(key)?;
     value_to_f64(value).map(|v| v as f32)
+}
+
+fn value_as_u64(bucket: &std::collections::HashMap<String, OwnedValue>, key: &str) -> Option<u64> {
+    use zbus::zvariant::Value;
+    let value = bucket.get(key)?;
+    match Value::from(value.clone()) {
+        Value::U64(n) => Some(n),
+        Value::U32(n) => Some(u64::from(n)),
+        Value::U16(n) => Some(u64::from(n)),
+        Value::U8(n) => Some(u64::from(n)),
+        Value::I64(n) if n >= 0 => Some(n as u64),
+        Value::I32(n) if n >= 0 => Some(n as u64),
+        _ => None,
+    }
 }
 
 fn value_to_f64(v: &OwnedValue) -> Option<f64> {

@@ -227,6 +227,14 @@ pub struct RfMetrics {
     pub nr_arfcn: Option<u32>,
     pub band: Option<String>,
 
+    /// Cumulative bytes received on the active data bearer this connection
+    /// session, as the provider reports them. Resets when the bearer
+    /// reconnects; consumers accumulate. None when the provider can't read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_bytes: Option<u64>,
+
     /// SIM lock state, when the provider can read it. `None` means the
     /// provider does not expose lock state; `Some(required: None)` means the
     /// SIM is not locked.
@@ -318,7 +326,9 @@ pub trait ModemProvider: Send + Sync + 'static {
         for m in modems {
             match self.snapshot(&m.id).await {
                 Ok(s) => out.push(s),
-                Err(e) => tracing::warn!(provider = self.name(), modem = %m.id, error = %e, "snapshot failed"),
+                Err(e) => {
+                    tracing::warn!(provider = self.name(), modem = %m.id, error = %e, "snapshot failed")
+                }
             }
         }
         Ok(out)
