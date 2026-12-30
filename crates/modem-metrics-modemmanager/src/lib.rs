@@ -478,13 +478,21 @@ fn bitmask_to_tech(mask: u32) -> AccessTech {
     }
 }
 
-/// `MMModem3gppRegistrationState` enum.
+/// `MMModem3gppRegistrationState` enum (`ModemManager-enums.h`).
+///
+/// The LTE variants "SMS only" (6, 7) and "CSFB not preferred" (9, 10) are
+/// still registered with data service, so they map to their home or roaming
+/// network. "Emergency services only" (8) and "attached for Restricted Local
+/// Operator Services" (11) are not normal service on any network, so they
+/// map to `Unknown` rather than to a registered state; `RegistrationState`
+/// has no variant for limited service.
 fn registration_from_u32(n: u32) -> RegistrationState {
     match n {
-        1 => RegistrationState::Home,
+        1 | 6 | 9 => RegistrationState::Home, // home, + SMS-only / CSFB-not-preferred
         2 => RegistrationState::Searching,
         3 => RegistrationState::Denied,
-        5..=8 => RegistrationState::Roaming, // roaming + SMS/CS/PS-only variants
+        5 | 7 | 10 => RegistrationState::Roaming, // roaming, + SMS-only / CSFB-not-preferred
+        // 0 idle, 4 unknown, 8 emergency-only, 11 attached-RLOS
         _ => RegistrationState::Unknown,
     }
 }
@@ -536,6 +544,19 @@ mod tests {
         assert_eq!(registration_from_u32(2), RegistrationState::Searching);
         assert_eq!(registration_from_u32(3), RegistrationState::Denied);
         assert_eq!(registration_from_u32(5), RegistrationState::Roaming);
+        // LTE SMS-only and CSFB-not-preferred: registered, home or roaming.
+        assert_eq!(registration_from_u32(6), RegistrationState::Home);
+        assert_eq!(registration_from_u32(9), RegistrationState::Home);
+        assert_eq!(registration_from_u32(7), RegistrationState::Roaming);
+        assert_eq!(registration_from_u32(10), RegistrationState::Roaming);
+        // Idle, unknown, emergency-only, attached-RLOS: no normal service.
+        for n in [0, 4, 8, 11] {
+            assert_eq!(
+                registration_from_u32(n),
+                RegistrationState::Unknown,
+                "state {n}"
+            );
+        }
         assert_eq!(registration_from_u32(99), RegistrationState::Unknown);
     }
 }
