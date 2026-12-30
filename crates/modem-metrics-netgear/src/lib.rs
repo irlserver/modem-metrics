@@ -159,8 +159,7 @@ fn info_from_model(model: &Value, base_url: &str) -> ModemInfo {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_string),
-        interface: None,
-        object_path: None,
+        ..Default::default()
     }
 }
 

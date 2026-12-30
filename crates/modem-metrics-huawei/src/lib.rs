@@ -114,8 +114,7 @@ fn info_from(raw: &RawDevice, base_url: &str) -> ModemInfo {
         model: xml::text(info, "DeviceName"),
         imei,
         iccid: xml::text(info, "Iccid"),
-        interface: None,
-        object_path: None,
+        ..Default::default()
     }
 }
 

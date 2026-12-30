@@ -180,12 +180,8 @@ mod tests {
             info: ModemInfo {
                 id: ModemId(id.into()),
                 provider: provider.into(),
-                manufacturer: None,
-                model: None,
                 imei: imei.map(str::to_string),
-                iccid: None,
-                interface: None,
-                object_path: None,
+                ..Default::default()
             },
             metrics: RfMetrics::default(),
             at: SystemTime::now(),
