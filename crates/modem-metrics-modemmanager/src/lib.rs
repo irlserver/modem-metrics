@@ -9,8 +9,9 @@
 //! 1. Enumerate via the ObjectManager on `/org/freedesktop/ModemManager1`.
 //! 2. Resolve `ModemProxy`, `Modem3gppProxy`, and `SignalProxy` for each
 //!    modem object.
-//! 3. Call `Signal.Setup(rate)` once per modem so the tech-specific
-//!    property dicts (`Lte`, `Nr5g`, ...) get refreshed server-side.
+//! 3. Call `Signal.Setup(rate)` whenever the modem's `Signal.Rate` reads 0,
+//!    so the tech-specific property dicts (`Lte`, `Nr5g`, ...) get
+//!    refreshed server-side.
 //!
 //! After bootstrap, each snapshot is a handful of property reads over
 //! an already-open DBus connection — effectively free.
@@ -18,7 +19,7 @@
 pub mod proxies;
 mod scan;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -37,16 +38,11 @@ pub(crate) const PROVIDER: &str = "modemmanager";
 const MM_IFACE: &str = "org.freedesktop.ModemManager1.Modem";
 
 /// ModemManager provider (zbus). Cheap to clone — the inner connection
-/// and the "already set up Signal polling for this path" cache are both
-/// shared via `Arc`s.
+/// and the per-modem scan locks are shared via `Arc`s.
 #[derive(Clone)]
 pub struct ModemManagerProvider {
     /// Lazily-initialised system-bus connection. Re-used across calls.
     conn: Arc<OnceCell<Connection>>,
-    /// Set of DBus paths we've already called `Signal.Setup(rate)` on,
-    /// so the property dicts (`Lte`, `Nr5g`, ...) are populated when we
-    /// read them. Cached per provider instance.
-    primed: Arc<Mutex<HashSet<String>>>,
     /// Per-modem-path mutex guarding `Modem3gpp.Scan` calls — keeps two
     /// scans against the same modem from racing inside this provider.
     /// Lives in `lib.rs` rather than `scan.rs` so `Clone` works.
@@ -58,7 +54,6 @@ impl Default for ModemManagerProvider {
     fn default() -> Self {
         Self {
             conn: Arc::new(OnceCell::new()),
-            primed: Arc::new(Mutex::new(HashSet::new())),
             scan_locks: Arc::new(Mutex::new(HashMap::new())),
             signal_rate_sec: 5,
         }
@@ -88,13 +83,16 @@ impl ModemManagerProvider {
             .await
     }
 
+    /// Turns on ModemManager's extended signal polling for this modem when
+    /// it is off.
+    ///
+    /// Checked on every snapshot rather than remembered per DBus path: the
+    /// rate lives in ModemManager, so it is back to 0 after ModemManager
+    /// restarts, and the modem can come back at the same path
+    /// (`/org/freedesktop/ModemManager1/Modem/0`). A path cache would then
+    /// skip `Setup` and leave `Lte`/`Nr5g`/... empty for the rest of the
+    /// process. A rate another client already set (non-zero) is left alone.
     async fn prime(&self, conn: &Connection, path: &str) {
-        {
-            let primed = self.primed.lock().await;
-            if primed.contains(path) {
-                return;
-            }
-        }
         let owned_path = match ObjectPath::try_from(path) {
             Ok(p) => p,
             Err(e) => {
@@ -111,10 +109,11 @@ impl ModemManagerProvider {
         };
         match builder.build().await {
             Ok(sig) => {
+                if !needs_signal_setup(&sig.rate().await) {
+                    return;
+                }
                 if let Err(e) = sig.setup(self.signal_rate_sec).await {
                     tracing::debug!(path, error = %e, "Signal.Setup failed");
-                } else {
-                    self.primed.lock().await.insert(path.to_string());
                 }
             }
             Err(e) => tracing::debug!(path, error = %e, "Signal proxy build failed"),
@@ -356,6 +355,13 @@ fn map_zbus(e: zbus::Error) -> Error {
     Error::Unavailable(PROVIDER, e.to_string())
 }
 
+/// Whether `Signal.Setup` has to be called, given what `Signal.Rate` read.
+/// 0 means ModemManager's periodic polling is off. A failed read is treated
+/// the same, so `Setup` is retried as before and logs its own error.
+fn needs_signal_setup(rate: &zbus::Result<u32>) -> bool {
+    !matches!(rate, Ok(r) if *r > 0)
+}
+
 /// Pull numeric RF values out of a ModemManager signal dict. Returns
 /// whether any field was applied (used by the caller to stop walking
 /// tech buckets after the first populated one).
@@ -528,6 +534,18 @@ mod tests {
         assert_eq!(bitmask_to_tech(0x00000002), AccessTech::Gsm);
         // Nothing set.
         assert_eq!(bitmask_to_tech(0), AccessTech::Unknown);
+    }
+
+    #[test]
+    fn signal_setup_only_when_polling_is_off() {
+        // 0 after a ModemManager restart: set it up again.
+        assert!(needs_signal_setup(&Ok(0)));
+        // Already polling (ours or another client's rate): leave it.
+        assert!(!needs_signal_setup(&Ok(5)));
+        assert!(!needs_signal_setup(&Ok(30)));
+        // Rate unreadable: try Setup, as before.
+        let unreadable = Err(zbus::Error::Failure("no Signal".into()));
+        assert!(needs_signal_setup(&unreadable));
     }
 
     #[test]

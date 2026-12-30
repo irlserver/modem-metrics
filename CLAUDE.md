@@ -57,7 +57,7 @@ Both implemented in `crates/modem-metrics-core/src/registry.rs`, both with tests
 
 ### ModemManager provider specifics
 
-Direct zbus, not `mmcli` shellout (the previous implementation forked per poll). Bootstrap flow per modem (`crates/modem-metrics-modemmanager/src/lib.rs`): enumerate via `ObjectManager` on `/org/freedesktop/ModemManager1`, resolve `ModemProxy` / `Modem3gppProxy` / `SignalProxy` (defined in `proxies.rs`), then call `Signal.Setup(rate)` once per modem path so the per-tech property dicts (`Lte`, `Nr5g`, ...) actually get refreshed server-side. The "primed" set is cached on the provider so `Signal.Setup` only runs once per modem path per process lifetime.
+Direct zbus, not `mmcli` shellout (the previous implementation forked per poll). Bootstrap flow per modem (`crates/modem-metrics-modemmanager/src/lib.rs`): enumerate via `ObjectManager` on `/org/freedesktop/ModemManager1`, resolve `ModemProxy` / `Modem3gppProxy` / `SignalProxy` (defined in `proxies.rs`), then call `Signal.Setup(rate)` whenever the modem's `Signal.Rate` reads 0 so the per-tech property dicts (`Lte`, `Nr5g`, ...) actually get refreshed server-side. The rate is checked on every snapshot instead of cached per path: ModemManager forgets it on restart, and the modem can come back at the same DBus path.
 
 ### Huawei provider specifics
 
