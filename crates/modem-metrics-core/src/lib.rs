@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+pub mod cell;
 pub mod location;
 pub mod registry;
 pub mod scan;
@@ -226,6 +227,14 @@ pub struct RfMetrics {
     pub earfcn: Option<u32>,
     pub nr_arfcn: Option<u32>,
     pub band: Option<String>,
+    /// Physical cell id of the serving cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pci: Option<u16>,
+    /// Neighbor cells the modem reports, strongest first when the provider
+    /// knows their RSRP. Empty when the provider can't read cells. The
+    /// serving cell is not repeated here: its values are the flat fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub neighbor_cells: Vec<cell::CellInfo>,
 
     /// Cumulative bytes received on the active data bearer this connection
     /// session, as the provider reports them. Resets when the bearer

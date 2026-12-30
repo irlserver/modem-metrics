@@ -49,6 +49,10 @@ pub trait Modem {
     /// List of `MMModemBand` enum values currently in use.
     #[zbus(property)]
     fn current_bands(&self) -> zbus::Result<Vec<u32>>;
+    /// Serving and neighbor cells (ModemManager 1.20+), one dict per cell:
+    /// `cell-type` (`MMCellType`), `serving`, plus per-technology keys. Asks
+    /// the modem on every call.
+    fn get_cell_info(&self) -> zbus::Result<Vec<HashMap<String, OwnedValue>>>;
     /// `MMModemLock` enum: which credential (if any) the SIM is waiting on
     /// before the modem can register (none / sim-pin / sim-puk / ...).
     #[zbus(property)]

@@ -15,6 +15,7 @@
 //! After bootstrap, each snapshot is a handful of property reads over
 //! an already-open DBus connection — effectively free.
 
+mod cell;
 pub mod proxies;
 mod scan;
 
@@ -52,6 +53,8 @@ pub struct ModemManagerProvider {
     /// Lives in `lib.rs` rather than `scan.rs` so `Clone` works.
     pub(crate) scan_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     signal_rate_sec: u32,
+    /// Read serving and neighbor cells with `GetCellInfo` on every snapshot.
+    cell_info: bool,
 }
 
 impl Default for ModemManagerProvider {
@@ -61,6 +64,7 @@ impl Default for ModemManagerProvider {
             primed: Arc::new(Mutex::new(HashSet::new())),
             scan_locks: Arc::new(Mutex::new(HashMap::new())),
             signal_rate_sec: 5,
+            cell_info: true,
         }
     }
 }
@@ -75,6 +79,14 @@ impl ModemManagerProvider {
     /// the modem (AT/QMI poll); 5 s is a good default.
     pub fn with_signal_rate(mut self, seconds: u32) -> Self {
         self.signal_rate_sec = seconds.max(1);
+        self
+    }
+
+    /// Turn the per-snapshot `Modem.GetCellInfo()` call on or off (on by
+    /// default). Unlike the property reads it goes to the modem every time,
+    /// so a consumer polling many modems fast may want it off.
+    pub fn with_cell_info(mut self, enabled: bool) -> Self {
+        self.cell_info = enabled;
         self
     }
 
@@ -206,17 +218,21 @@ impl ModemManagerProvider {
         {
             m.mcc_mnc = Some(code);
         }
-        if let Ok(bands) = modem.current_bands().await
-            && !bands.is_empty()
-        {
-            m.band = Some(
+        // ModemManager's allowed bands (`MMModemBand` values). They stay
+        // `band` only while the serving cell's band is unknown, see below.
+        let current_bands = modem
+            .current_bands()
+            .await
+            .ok()
+            .filter(|bands| !bands.is_empty())
+            .map(|bands| {
                 bands
                     .iter()
                     .map(|b| b.to_string())
                     .collect::<Vec<_>>()
-                    .join(","),
-            );
-        }
+                    .join(",")
+            });
+        m.band = current_bands.clone();
 
         if let Ok(req) = modem.unlock_required().await {
             let retries = modem
@@ -292,6 +308,24 @@ impl ModemManagerProvider {
                 // Only read the first connected bearer.
                 break 'bearers;
             }
+        }
+
+        if self.cell_info {
+            match modem.get_cell_info().await {
+                Ok(raw) => {
+                    cell::apply_cells(&mut m, raw.iter().filter_map(cell::parse_cell).collect())
+                }
+                // Older ModemManager or a plugin without cell info: keep the rest.
+                Err(e) => tracing::debug!(path, error = %e, "GetCellInfo failed"),
+            }
+        }
+        // `band` now names the serving cell's band; keep the allowed-band
+        // list it replaced so nothing is lost.
+        if m.band != current_bands
+            && let Some(list) = current_bands
+        {
+            m.extras
+                .insert("current_bands".into(), serde_json::Value::String(list));
         }
 
         Ok(m)
