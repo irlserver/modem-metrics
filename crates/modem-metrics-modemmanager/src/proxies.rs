@@ -32,6 +32,12 @@ pub trait Modem {
     fn manufacturer(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn model(&self) -> zbus::Result<String>;
+    /// Firmware revision as reported by the modem.
+    #[zbus(property)]
+    fn revision(&self) -> zbus::Result<String>;
+    /// Hardware revision as reported by the modem (MM 1.8+).
+    #[zbus(property)]
+    fn hardware_revision(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn equipment_identifier(&self) -> zbus::Result<String>;
     #[zbus(property)]
@@ -69,7 +75,8 @@ pub trait Modem {
     fn sim(&self) -> zbus::Result<OwnedObjectPath>;
 }
 
-/// SIM card. Only identity is read; PIN handling stays with the caller.
+/// SIM card. Only identity (ICCID, IMSI) is read; PIN handling stays
+/// with the caller.
 #[proxy(
     interface = "org.freedesktop.ModemManager1.Sim",
     default_service = "org.freedesktop.ModemManager1"
@@ -79,6 +86,8 @@ pub trait Sim {
     /// only after.
     #[zbus(property)]
     fn sim_identifier(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn imsi(&self) -> zbus::Result<String>;
 }
 
 /// Data bearer. Each modem can have zero or more; a bearer is created when

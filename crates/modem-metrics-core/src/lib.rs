@@ -205,6 +205,15 @@ pub struct ModemInfo {
     /// `None` for providers that have no such addressing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_path: Option<String>,
+    /// IMSI of the active SIM, when the provider can read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imsi: Option<String>,
+    /// Firmware (software) revision as the modem reports it. Useful for
+    /// keeping a fleet on one version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_revision: Option<String>,
 }
 
 /// RF + registration metrics. All numeric fields are optional: providers populate

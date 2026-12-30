@@ -155,7 +155,13 @@ impl ModemManagerProvider {
             Some(net) => Some(net),
             None => modem.primary_port().await.ok().filter(|s| !s.is_empty()),
         };
-        let iccid = fetch_iccid(conn, &modem).await;
+        let (iccid, imsi) = fetch_sim_identity(conn, &modem).await;
+        let firmware_revision = modem.revision().await.ok().filter(|s| !s.is_empty());
+        let hardware_revision = modem
+            .hardware_revision()
+            .await
+            .ok()
+            .filter(|s| !s.is_empty());
 
         Ok(ModemInfo {
             id: ModemId(path.to_string()),
@@ -167,6 +173,9 @@ impl ModemManagerProvider {
             interface,
             // The DBus path is how irld addresses this modem for SIM unlock.
             object_path: Some(path.to_string()),
+            imsi,
+            firmware_revision,
+            hardware_revision,
         })
     }
 
@@ -521,22 +530,27 @@ fn lock_name(n: u32) -> Option<&'static str> {
     }
 }
 
-/// ICCID of the modem's primary SIM, `None` when there is no SIM or it
-/// can't be read (yet). A missing ICCID never fails the snapshot.
-async fn fetch_iccid(conn: &Connection, modem: &ModemProxy<'_>) -> Option<String> {
-    let path = modem.sim().await.ok()?;
-    if !has_sim(path.as_str()) {
-        return None;
-    }
+/// ICCID and IMSI of the modem's primary SIM, `None` each when there is
+/// no SIM or the value can't be read (yet). Never fails the snapshot.
+async fn fetch_sim_identity(
+    conn: &Connection,
+    modem: &ModemProxy<'_>,
+) -> (Option<String>, Option<String>) {
+    let Some(path) = modem.sim().await.ok().filter(|p| has_sim(p.as_str())) else {
+        return (None, None);
+    };
     let sim = match SimProxy::builder(conn).path(path) {
         Ok(b) => b.build().await,
         Err(e) => Err(e),
     };
     match sim {
-        Ok(sim) => sim.sim_identifier().await.ok().filter(|s| !s.is_empty()),
+        Ok(sim) => (
+            sim.sim_identifier().await.ok().filter(|s| !s.is_empty()),
+            sim.imsi().await.ok().filter(|s| !s.is_empty()),
+        ),
         Err(e) => {
             tracing::debug!(error = %e, "Sim proxy build failed");
-            None
+            (None, None)
         }
     }
 }
