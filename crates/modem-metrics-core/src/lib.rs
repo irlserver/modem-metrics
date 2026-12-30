@@ -47,7 +47,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Stable identifier for a modem within a provider. Prefer IMEI when available,
 /// falling back to a provider-specific index or device path.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct ModemId(pub String);
 
 impl std::fmt::Display for ModemId {
@@ -185,7 +185,11 @@ impl ModemState {
 }
 
 /// Identity + non-varying info for a modem.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Derives `Default` so providers can build it with `..Default::default()`
+/// and only name the fields they know; a new optional field then doesn't
+/// touch every provider.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModemInfo {
     pub id: ModemId,
     pub provider: String,
