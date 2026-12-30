@@ -32,10 +32,20 @@ pub trait Modem {
     fn manufacturer(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn model(&self) -> zbus::Result<String>;
+    /// Firmware revision as reported by the modem.
+    #[zbus(property)]
+    fn revision(&self) -> zbus::Result<String>;
+    /// Hardware revision as reported by the modem (MM 1.8+).
+    #[zbus(property)]
+    fn hardware_revision(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn equipment_identifier(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn primary_port(&self) -> zbus::Result<String>;
+    /// Every port as `(name, MMModemPortType)`; type 2 is the network
+    /// interface (`wwan0`).
+    #[zbus(property)]
+    fn ports(&self) -> zbus::Result<Vec<(String, u32)>>;
     /// Bitmask of `MMModemAccessTechnology`. We pick the highest bit that's set.
     #[zbus(property)]
     fn access_technologies(&self) -> zbus::Result<u32>;
@@ -60,6 +70,24 @@ pub trait Modem {
     /// Array of active bearer object paths for this modem.
     #[zbus(property)]
     fn bearers(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+    /// Path of the primary active SIM object, `/` when there is none.
+    #[zbus(property)]
+    fn sim(&self) -> zbus::Result<OwnedObjectPath>;
+}
+
+/// SIM card. Only identity (ICCID, IMSI) is read; PIN handling stays
+/// with the caller.
+#[proxy(
+    interface = "org.freedesktop.ModemManager1.Sim",
+    default_service = "org.freedesktop.ModemManager1"
+)]
+pub trait Sim {
+    /// ICCID. Some devices report it before the PIN is entered, others
+    /// only after.
+    #[zbus(property)]
+    fn sim_identifier(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn imsi(&self) -> zbus::Result<String>;
 }
 
 /// Data bearer. Each modem can have zero or more; a bearer is created when

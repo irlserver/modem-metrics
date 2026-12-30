@@ -195,12 +195,8 @@ impl LocationProvider for AtLocationProvider {
         Ok(vec![ModemInfo {
             id: ModemId(self.config.device.clone()),
             provider: PROVIDER.to_string(),
-            manufacturer: None,
-            model: None,
-            imei: None,
-            iccid: None,
             interface: Some(self.config.device.clone()),
-            object_path: None,
+            ..Default::default()
         }])
     }
 

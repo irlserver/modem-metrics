@@ -221,9 +221,8 @@ impl AtProvider {
             manufacturer: manufacturer.filter(|s| !s.is_empty()),
             model: model.filter(|s| !s.is_empty()),
             imei: imei.filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())),
-            iccid: None,
             interface: Some(self.config.device.clone()),
-            object_path: None,
+            ..Default::default()
         })
     }
 

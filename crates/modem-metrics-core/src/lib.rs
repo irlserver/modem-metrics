@@ -47,7 +47,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Stable identifier for a modem within a provider. Prefer IMEI when available,
 /// falling back to a provider-specific index or device path.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct ModemId(pub String);
 
 impl std::fmt::Display for ModemId {
@@ -185,7 +185,11 @@ impl ModemState {
 }
 
 /// Identity + non-varying info for a modem.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Derives `Default` so providers can build it with `..Default::default()`
+/// and only name the fields they know; a new optional field then doesn't
+/// touch every provider.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModemInfo {
     pub id: ModemId,
     pub provider: String,
@@ -193,12 +197,23 @@ pub struct ModemInfo {
     pub model: Option<String>,
     pub imei: Option<String>,
     pub iccid: Option<String>,
+    /// The modem's network interface (`wwan0`) when the provider knows it,
+    /// else the device or port the provider talks to (AT tty, control port).
     pub interface: Option<String>,
     /// Provider-native object path used to address this modem for control
     /// operations (e.g. the ModemManager DBus path `/org/.../Modem/0`).
     /// `None` for providers that have no such addressing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_path: Option<String>,
+    /// IMSI of the active SIM, when the provider can read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imsi: Option<String>,
+    /// Firmware (software) revision as the modem reports it. Useful for
+    /// keeping a fleet on one version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_revision: Option<String>,
 }
 
 /// RF + registration metrics. All numeric fields are optional: providers populate

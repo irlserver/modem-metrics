@@ -198,12 +198,8 @@ impl LocationProvider for ModemManagerLocationProvider {
             out.push(ModemInfo {
                 id: ModemId(path_str.clone()),
                 provider: PROVIDER.to_string(),
-                manufacturer: None,
-                model: None,
-                imei: None,
-                iccid: None,
-                interface: None,
                 object_path: Some(path_str.clone()),
+                ..Default::default()
             });
         }
         Ok(out)
