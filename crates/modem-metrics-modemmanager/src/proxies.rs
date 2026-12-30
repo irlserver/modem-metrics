@@ -36,6 +36,10 @@ pub trait Modem {
     fn equipment_identifier(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn primary_port(&self) -> zbus::Result<String>;
+    /// Every port as `(name, MMModemPortType)`; type 2 is the network
+    /// interface (`wwan0`).
+    #[zbus(property)]
+    fn ports(&self) -> zbus::Result<Vec<(String, u32)>>;
     /// Bitmask of `MMModemAccessTechnology`. We pick the highest bit that's set.
     #[zbus(property)]
     fn access_technologies(&self) -> zbus::Result<u32>;

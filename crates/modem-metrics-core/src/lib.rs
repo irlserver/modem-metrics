@@ -193,6 +193,8 @@ pub struct ModemInfo {
     pub model: Option<String>,
     pub imei: Option<String>,
     pub iccid: Option<String>,
+    /// The modem's network interface (`wwan0`) when the provider knows it,
+    /// else the device or port the provider talks to (AT tty, control port).
     pub interface: Option<String>,
     /// Provider-native object path used to address this modem for control
     /// operations (e.g. the ModemManager DBus path `/org/.../Modem/0`).
