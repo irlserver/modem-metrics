@@ -193,6 +193,14 @@ impl ModemManagerProvider {
         if let Ok(s) = modem.state().await {
             m.state = Some(ModemState::from_mm_state(s));
         }
+        if let Ok((quality, recent)) = modem.signal_quality().await {
+            m.signal_quality_pct = quality_pct(quality);
+            // false = ModemManager's cached value, not refreshed lately.
+            m.extras.insert(
+                "signal_quality_recent".into(),
+                serde_json::Value::Bool(recent),
+            );
+        }
         if let Ok(state) = three_gpp.registration_state().await {
             m.registration = Some(registration_from_u32(state));
         }
@@ -448,6 +456,12 @@ fn value_to_json(v: &OwnedValue) -> Option<serde_json::Value> {
     }
 }
 
+/// `Modem.SignalQuality` is documented as 0–100; anything else is dropped
+/// rather than clamped, so a bogus value reads as unknown.
+fn quality_pct(quality: u32) -> Option<u8> {
+    u8::try_from(quality).ok().filter(|q| *q <= 100)
+}
+
 /// Pick the most advanced tech bit present in the access-technologies
 /// bitmask. Values are `MMModemAccessTechnology` from the MM enum header.
 fn bitmask_to_tech(mask: u32) -> AccessTech {
@@ -537,5 +551,14 @@ mod tests {
         assert_eq!(registration_from_u32(3), RegistrationState::Denied);
         assert_eq!(registration_from_u32(5), RegistrationState::Roaming);
         assert_eq!(registration_from_u32(99), RegistrationState::Unknown);
+    }
+
+    #[test]
+    fn signal_quality_in_range_only() {
+        assert_eq!(quality_pct(0), Some(0));
+        assert_eq!(quality_pct(73), Some(73));
+        assert_eq!(quality_pct(100), Some(100));
+        assert_eq!(quality_pct(101), None);
+        assert_eq!(quality_pct(u32::MAX), None);
     }
 }

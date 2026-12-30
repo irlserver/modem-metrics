@@ -222,6 +222,12 @@ pub struct RfMetrics {
     pub sinr_db: Option<f32>,
     pub snr_db: Option<f32>,
     pub cqi: Option<u8>,
+    /// The provider's own 0–100 signal quality (ModemManager's
+    /// `SignalQuality`). Derived by the modem or the provider from whatever
+    /// it measures, so it is not comparable across providers or access
+    /// technologies; the dBm/dB fields above are the measurements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_quality_pct: Option<u8>,
 
     pub earfcn: Option<u32>,
     pub nr_arfcn: Option<u32>,
