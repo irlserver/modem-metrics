@@ -31,7 +31,7 @@ use tokio::sync::{Mutex, OnceCell};
 use zbus::Connection;
 use zbus::zvariant::{ObjectPath, OwnedValue};
 
-use proxies::{BearerProxy, Modem3gppProxy, ModemProxy, ObjectManagerProxy, SignalProxy};
+use proxies::{BearerProxy, Modem3gppProxy, ModemProxy, ObjectManagerProxy, SignalProxy, SimProxy};
 
 pub(crate) const PROVIDER: &str = "modemmanager";
 const MM_IFACE: &str = "org.freedesktop.ModemManager1.Modem";
@@ -149,6 +149,7 @@ impl ModemManagerProvider {
                 .filter(|s| !s.is_empty()),
         };
         let interface = modem.primary_port().await.ok().filter(|s| !s.is_empty());
+        let iccid = fetch_iccid(conn, &modem).await;
 
         Ok(ModemInfo {
             id: ModemId(path.to_string()),
@@ -156,7 +157,7 @@ impl ModemManagerProvider {
             manufacturer,
             model,
             imei,
-            iccid: None,
+            iccid,
             interface,
             // The DBus path is how irld addresses this modem for SIM unlock.
             object_path: Some(path.to_string()),
@@ -514,9 +515,41 @@ fn lock_name(n: u32) -> Option<&'static str> {
     }
 }
 
+/// ICCID of the modem's primary SIM, `None` when there is no SIM or it
+/// can't be read (yet). A missing ICCID never fails the snapshot.
+async fn fetch_iccid(conn: &Connection, modem: &ModemProxy<'_>) -> Option<String> {
+    let path = modem.sim().await.ok()?;
+    if !has_sim(path.as_str()) {
+        return None;
+    }
+    let sim = match SimProxy::builder(conn).path(path) {
+        Ok(b) => b.build().await,
+        Err(e) => Err(e),
+    };
+    match sim {
+        Ok(sim) => sim.sim_identifier().await.ok().filter(|s| !s.is_empty()),
+        Err(e) => {
+            tracing::debug!(error = %e, "Sim proxy build failed");
+            None
+        }
+    }
+}
+
+/// ModemManager reports the root path `/` for "no SIM object".
+fn has_sim(path: &str) -> bool {
+    path != "/" && !path.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sim_path_root_means_no_sim() {
+        assert!(!has_sim("/"));
+        assert!(!has_sim(""));
+        assert!(has_sim("/org/freedesktop/ModemManager1/SIM/0"));
+    }
 
     #[test]
     fn tech_bitmask_picks_highest() {
