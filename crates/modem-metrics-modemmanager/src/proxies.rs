@@ -60,6 +60,21 @@ pub trait Modem {
     /// Array of active bearer object paths for this modem.
     #[zbus(property)]
     fn bearers(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+    /// Path of the primary active SIM object, `/` when there is none.
+    #[zbus(property)]
+    fn sim(&self) -> zbus::Result<OwnedObjectPath>;
+}
+
+/// SIM card. Only identity is read; PIN handling stays with the caller.
+#[proxy(
+    interface = "org.freedesktop.ModemManager1.Sim",
+    default_service = "org.freedesktop.ModemManager1"
+)]
+pub trait Sim {
+    /// ICCID. Some devices report it before the PIN is entered, others
+    /// only after.
+    #[zbus(property)]
+    fn sim_identifier(&self) -> zbus::Result<String>;
 }
 
 /// Data bearer. Each modem can have zero or more; a bearer is created when
